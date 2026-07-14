@@ -331,6 +331,7 @@ dependencies = [
  "tokio",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "xkeysym",
  "zbus",
 ]

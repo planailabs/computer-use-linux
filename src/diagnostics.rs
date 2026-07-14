@@ -1,6 +1,6 @@
 use crate::windowing::registry::{
     self, COSMIC_WAYLAND_BACKEND, GNOME_SHELL_EXTENSION_BACKEND, GNOME_SHELL_INTROSPECT_BACKEND,
-    HYPRLAND_BACKEND, I3_BACKEND, KWIN_BACKEND, X11_BACKEND,
+    HYPRLAND_BACKEND, I3_BACKEND, KWIN_BACKEND, WLR_FOREIGN_TOPLEVEL_BACKEND, X11_BACKEND,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -240,15 +240,23 @@ fn capability_map(
     if windowing.cosmic_helper.ok {
         window_backends.push("cosmic".to_string());
     }
-    // i3 and the generic X11/EWMH backend have no dedicated WindowingReport
-    // field; read them from the probe map (tried last) so the capability list
-    // matches the backends the registry will actually use.
+    // i3 and the generic wlr-foreign-toplevel and X11/EWMH backends have no
+    // dedicated WindowingReport field; read them from the probe map (tried
+    // last) so the capability list matches the backends the registry will
+    // actually use.
     if windowing
         .backends
         .get(I3_BACKEND)
         .is_some_and(|check| check.ok)
     {
         window_backends.push(I3_BACKEND.to_string());
+    }
+    if windowing
+        .backends
+        .get(WLR_FOREIGN_TOPLEVEL_BACKEND)
+        .is_some_and(|check| check.ok)
+    {
+        window_backends.push(WLR_FOREIGN_TOPLEVEL_BACKEND.to_string());
     }
     if windowing
         .backends
@@ -587,6 +595,7 @@ fn windowing_report(platform: &PlatformReport) -> WindowingReport {
     let cosmic_helper = backend_check(COSMIC_WAYLAND_BACKEND);
     let kwin = backend_check(KWIN_BACKEND);
     let hyprland = backend_check(HYPRLAND_BACKEND);
+    let wlr = backend_check(WLR_FOREIGN_TOPLEVEL_BACKEND);
     let backends = probes
         .iter()
         .map(|probe| (probe.id.to_string(), check_from_backend_probe(probe)))
@@ -603,11 +612,13 @@ fn windowing_report(platform: &PlatformReport) -> WindowingReport {
             "A KWin/Plasma window backend is available for list_windows, focused_window, and targeted input verification."
         } else if hyprland.ok {
             "A Hyprland window backend is available for list_windows, focused_window, and targeted input verification."
+        } else if wlr.ok {
+            "A wlr-foreign-toplevel window backend is available for list_windows, focused_window, and targeted input verification."
         } else {
             "A window listing backend is available for list_windows, focused_window, and targeted input verification."
         }
     } else {
-        "Window listing is unavailable or denied. Computer Use can still use screenshots, AT-SPI, and global ydotool input, but targeted window input cannot be verified. On GNOME, run setup_window_targeting to install the optional GNOME Shell extension backend. On COSMIC, ensure the bundled COSMIC helper is present and can connect to the session. On KDE/Plasma, ensure KWin exposes org.kde.KWin scripting on the session bus. On Hyprland, ensure hyprctl is available in the session."
+        "Window listing is unavailable or denied. Computer Use can still use screenshots, AT-SPI, and global ydotool input, but targeted window input cannot be verified. On GNOME, run setup_window_targeting to install the optional GNOME Shell extension backend. On COSMIC, ensure the bundled COSMIC helper is present and can connect to the session. On KDE/Plasma, ensure KWin exposes org.kde.KWin scripting on the session bus. On Hyprland, ensure hyprctl is available in the session. On wlroots compositors (Budgie Wayland, Sway, …), ensure the compositor exposes zwlr_foreign_toplevel_manager_v1."
     }
     .to_string();
 

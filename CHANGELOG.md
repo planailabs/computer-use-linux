@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Generic wlroots window backend via `zwlr_foreign_toplevel_manager_v1`,
+  enabling window listing, focus reporting, and activation on Budgie's Wayland
+  session (labwc), Sway, river, and other wlroots compositors without a
+  dedicated backend. Probed after all session-native backends and before the
+  generic X11/EWMH fallback. The protocol carries no stable window identifier,
+  so window ids are fingerprints of `app_id` + `title` (+ announcement-order
+  occurrence for duplicates); they remain valid until a window's title changes.
+  Move/resize are not part of the protocol and stay unsupported. Validated on
+  Budgie 10.10 under labwc.
 - Exposed a focused Rust library surface for downstream diagnostics,
   accessibility snapshots, screenshots, and server integration while preserving
   the existing CLI binaries and standalone naming.
