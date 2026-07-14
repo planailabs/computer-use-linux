@@ -12,6 +12,8 @@ mod remote_desktop;
 mod screenshot_impl;
 mod server;
 mod terminal;
+#[path = "vision.rs"]
+mod vision_impl;
 mod windowing;
 mod windows;
 
@@ -33,6 +35,13 @@ pub mod diagnostics {
         ReadinessReport, WindowingReport,
     };
     pub(crate) use crate::diagnostics_impl::{setup_accessibility_report, SetupReport};
+}
+
+pub mod vision {
+    pub use crate::vision_impl::{
+        find_template, find_text, TemplateMatch, TemplateMatchBounds, TemplateMatchOptions,
+        DEFAULT_MAX_MATCHES, DEFAULT_TEXT_THRESHOLD, DEFAULT_THRESHOLD,
+    };
 }
 
 pub mod screenshot {

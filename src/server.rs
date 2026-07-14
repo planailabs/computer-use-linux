@@ -15,6 +15,7 @@ use crate::screenshot::{
     capture_screenshot_raw, prepare_screenshot_payload, RawScreenshotCapture, ScreenshotCapture,
     ScreenshotOutputFormat, ScreenshotPayloadOptions,
 };
+use crate::vision::{self, TemplateMatch, TemplateMatchOptions};
 use crate::windowing::registry;
 use crate::windows::{
     focus_window_target, focused_window, list_windows, resolve_window_target,
@@ -22,6 +23,7 @@ use crate::windows::{
     GNOME_SHELL_INTROSPECT_BACKEND,
 };
 use anyhow::Result;
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use rmcp::{
     handler::server::wrapper::{Json, Parameters},
     model::{CallToolResult, Content},
@@ -146,6 +148,66 @@ impl ComputerUseLinux {
     )]
     async fn list_windows(&self) -> Json<ListWindowsOutput> {
         Json(window_list_output().await)
+    }
+
+    #[tool(
+        name = "find_template",
+        description = "Locate a reference image or a text string on the screen via OpenCV template matching. Returns match centres in desktop coordinate pixels that click/drag accept directly. Prefer semantic AT-SPI selectors when available; use this for rendering-only surfaces (canvas, games, video, X clients without ATK). Image templates must be at the same scale as they appear on screen; text templates are synthesized at several scales and matched approximately.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn find_template(
+        &self,
+        Parameters(params): Parameters<FindTemplateParams>,
+    ) -> Json<FindTemplateOutput> {
+        Json(self.find_template_once(&params).await)
+    }
+
+    #[tool(
+        name = "wait_for_template",
+        description = "Repeatedly screenshot and template-match until a reference image or text string appears on screen or a timeout elapses. Same matching semantics and coordinate space as find_template; useful for waiting out loading screens, dialogs, or animations.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn wait_for_template(
+        &self,
+        Parameters(params): Parameters<WaitForTemplateParams>,
+    ) -> Json<WaitForTemplateOutput> {
+        let timeout_ms = params.timeout_ms.unwrap_or(10_000).min(120_000);
+        let poll_interval =
+            Duration::from_millis(params.poll_interval_ms.unwrap_or(500).clamp(100, 10_000));
+        let started = std::time::Instant::now();
+        let mut attempts = 0u32;
+        loop {
+            attempts += 1;
+            let result = self.find_template_once(&params.template).await;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let found = result.ok && !result.matches.is_empty();
+            // Stop on hard input errors too: retrying an undecodable template
+            // for the whole timeout would only delay the same failure.
+            let fatal = !result.ok
+                && result
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("template"));
+            if found || fatal || elapsed_ms >= timeout_ms {
+                return Json(WaitForTemplateOutput {
+                    found,
+                    attempts,
+                    elapsed_ms,
+                    result,
+                });
+            }
+            sleep(poll_interval).await;
+        }
     }
 
     #[tool(
@@ -1297,6 +1359,99 @@ impl ComputerUseLinux {
 )]
 impl ServerHandler for ComputerUseLinux {}
 
+const FIND_TEMPLATE_NOTE: &str = "Match coordinates are desktop coordinate pixels at the raw capture size (screen_width x screen_height); pass a match's x/y directly to click. The template must appear on screen at the same scale as in the reference image.";
+
+impl ComputerUseLinux {
+    async fn find_template_once(&self, params: &FindTemplateParams) -> FindTemplateOutput {
+        enum TemplateSource {
+            Image(Vec<u8>),
+            Text(String),
+        }
+
+        let failure = |error: String| FindTemplateOutput {
+            ok: false,
+            matches: Vec::new(),
+            screen_width: 0,
+            screen_height: 0,
+            screenshot_source: None,
+            error: Some(error),
+            note: FIND_TEMPLATE_NOTE.to_string(),
+        };
+
+        let source = match (
+            params.template_base64.as_deref(),
+            params.template_path.as_deref(),
+            params
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty()),
+        ) {
+            (Some(encoded), None, None) => match BASE64_STANDARD.decode(encoded.trim()) {
+                Ok(bytes) => TemplateSource::Image(bytes),
+                Err(error) => {
+                    return failure(format!("template_base64 is not valid base64: {error}"))
+                }
+            },
+            (None, Some(path), None) => match std::fs::read(path) {
+                Ok(bytes) => TemplateSource::Image(bytes),
+                Err(error) => {
+                    return failure(format!("failed to read template_path {path}: {error}"))
+                }
+            },
+            (None, None, Some(text)) => TemplateSource::Text(text.to_string()),
+            _ => {
+                return failure(
+                    "provide exactly one of template_base64, template_path, or text".to_string(),
+                )
+            }
+        };
+
+        let default_threshold = match source {
+            TemplateSource::Image(_) => vision::DEFAULT_THRESHOLD,
+            TemplateSource::Text(_) => vision::DEFAULT_TEXT_THRESHOLD,
+        };
+        let options = TemplateMatchOptions {
+            threshold: params.threshold.unwrap_or(default_threshold),
+            max_matches: params
+                .max_matches
+                .unwrap_or(vision::DEFAULT_MAX_MATCHES as u32)
+                .min(50) as usize,
+            grayscale: params.grayscale.unwrap_or(true),
+        };
+
+        let capture = match capture_screenshot_raw().await {
+            Ok(capture) => capture,
+            Err(error) => return failure(format!("screenshot capture failed: {error:#}")),
+        };
+
+        let matched = match &source {
+            TemplateSource::Image(template) => {
+                vision::find_template(&capture.bytes, template, options)
+            }
+            TemplateSource::Text(text) => vision::find_text(&capture.bytes, text, options),
+        };
+        match matched {
+            Ok(matches) => FindTemplateOutput {
+                ok: true,
+                matches,
+                screen_width: capture.width,
+                screen_height: capture.height,
+                screenshot_source: Some(capture.source),
+                error: None,
+                note: FIND_TEMPLATE_NOTE.to_string(),
+            },
+            Err(error) => {
+                let mut output = failure(format!("{error:#}"));
+                output.screen_width = capture.width;
+                output.screen_height = capture.height;
+                output.screenshot_source = Some(capture.source);
+                output
+            }
+        }
+    }
+}
+
 pub async fn serve_mcp() -> Result<()> {
     ComputerUseLinux::default()
         .serve(rmcp::transport::stdio())
@@ -1304,6 +1459,72 @@ pub async fn serve_mcp() -> Result<()> {
         .waiting()
         .await?;
     Ok(())
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+struct FindTemplateParams {
+    /// Base64-encoded template image bytes (PNG/JPEG). Exactly one of
+    /// template_base64 or template_path is required.
+    #[serde(default)]
+    template_base64: Option<String>,
+    /// Filesystem path to the template image (PNG/JPEG) on the machine running
+    /// the server. Exactly one of template_base64 or template_path is required.
+    #[serde(default)]
+    template_path: Option<String>,
+    /// Text to synthesize into a template (OpenCV Hershey font, several scales,
+    /// both polarities) and locate on screen. Approximate — the synthesized
+    /// glyphs differ from desktop font rendering, so the default threshold is
+    /// lower (0.6) and AT-SPI text selectors should be preferred when
+    /// available. Exactly one of template_base64, template_path, or text is
+    /// required.
+    #[serde(default)]
+    text: Option<String>,
+    /// Minimum normalized correlation (0..=1) to accept a match. Default 0.8.
+    #[serde(default)]
+    threshold: Option<f64>,
+    /// Maximum matches to return. Default 5, capped at 50.
+    #[serde(default)]
+    max_matches: Option<u32>,
+    /// Match in grayscale (default true): faster and robust to small color
+    /// shifts. Set false when color is the distinguishing feature.
+    #[serde(default)]
+    grayscale: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+struct FindTemplateOutput {
+    ok: bool,
+    /// Matches, best first, in desktop coordinate pixels.
+    matches: Vec<TemplateMatch>,
+    /// Raw capture width; the coordinate space of the matches.
+    screen_width: u32,
+    /// Raw capture height; the coordinate space of the matches.
+    screen_height: u32,
+    screenshot_source: Option<String>,
+    error: Option<String>,
+    note: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+struct WaitForTemplateParams {
+    #[serde(flatten)]
+    template: FindTemplateParams,
+    /// Total time to keep polling, in milliseconds. Default 10000, capped at 120000.
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    /// Delay between attempts, in milliseconds. Default 500, clamped to 100..=10000.
+    #[serde(default)]
+    poll_interval_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+struct WaitForTemplateOutput {
+    found: bool,
+    attempts: u32,
+    elapsed_ms: u64,
+    /// The final find_template result (the successful match set, or the last
+    /// miss/error when the timeout elapsed).
+    result: FindTemplateOutput,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]

@@ -48,6 +48,8 @@ MCP tools exposed by the server:
 - `focused_window` — the window currently holding keyboard focus
 - `get_app_state` — combined screenshot + accessibility tree for a chosen app, with element indices that the input tools accept
 - `screenshot` — capture the screen as a bounded PNG or JPEG image; can target a window, which is raised to the front and cropped to just that window
+- `find_template` — locate a reference image or a text string on screen via OpenCV template matching; returns match centres in desktop coordinate pixels that `click`/`drag` accept directly. Text templates are synthesized with OpenCV's Hershey font at several scales and both polarities — approximate by construction, so prefer AT-SPI selectors when they can see the target
+- `wait_for_template` — poll `find_template` until the reference image or text appears or a timeout elapses; for waiting out loading screens, dialogs, and animations
 
 Screenshot payloads are size-bounded by default before they are returned to the MCP host: max 1920 px width/height and 2 MiB image bytes, with hard caps even when callers request more. Agents that need more detail can pass `max_width`, `max_height`, `max_bytes`, `scale`, `format: "jpeg"`, or `quality`, preferably with a window target or crop. PNG remains the default; JPEG lets callers trade lossless pixels for a smaller payload before the byte cap forces further resizing. Returned screenshot metadata includes `coordinate_width`, `coordinate_height`, `scale`, `format`, and `quality` so callers can convert from a downscaled preview to desktop coordinate pixels.
 
@@ -77,7 +79,7 @@ Targeted `press_key`/`type_text` results append focused-element feedback from AT
 
 | Class | Tools | Contract |
 | --- | --- | --- |
-| Read-only observation | `doctor`, `list_apps`, `list_windows`, `focused_window`, `get_app_state` | `readOnlyHint=true`; may reveal app, window, accessibility, and screenshot contents. `get_app_state` may trigger the desktop screenshot portal prompt. |
+| Read-only observation | `doctor`, `list_apps`, `list_windows`, `focused_window`, `get_app_state`, `find_template`, `wait_for_template` | `readOnlyHint=true`; may reveal app, window, accessibility, and screenshot contents. `get_app_state`, `find_template`, and `wait_for_template` may trigger the desktop screenshot portal prompt. |
 | Local setup mutators | `setup_accessibility`, `setup_window_targeting` | `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=true`; modifies user desktop configuration by enabling accessibility or installing/enabling the GNOME window-targeting extension. |
 | UI state mutators | `activate_window`, `move_window`, `resize_window`, `scroll`, `screenshot` | `readOnlyHint=false`, `destructiveHint=false`; changes focus, geometry, or scroll position in the live desktop, or raises a window to capture it. |
 | Desktop action mutators | `click`, `drag`, `press_key`, `type_text`, `perform_action`, `set_value` | `readOnlyHint=false`, `destructiveHint=true`, `openWorldHint=true`; can trigger arbitrary actions in whatever local application is targeted. |
@@ -95,6 +97,8 @@ computer-use-linux apps
 computer-use-linux state [APP_NAME]
 computer-use-linux screenshot                           # JSON screenshot summary
 computer-use-linux windows
+computer-use-linux find-template <TEMPLATE_IMAGE> [THRESHOLD] # OpenCV image match
+computer-use-linux find-text <TEXT> [THRESHOLD]               # OpenCV text match
 ```
 
 ## Support matrix
@@ -118,6 +122,8 @@ If you run on a desktop not covered above, or a covered backend does not come up
 ## Install
 
 COSMIC users do not need a second package or a separate helper install when using `./install.sh`, `cargo install`, or the npm wrapper. Those paths install `computer-use-linux-cosmic` alongside the main binary automatically. Only manual prebuilt-binary installs need you to copy both release assets.
+
+Building from source (any option) needs OpenCV development headers plus clang/libclang and pkg-config for the `find_template`/`find_text` tools — `libopencv-dev libclang-dev` on Debian/Ubuntu, `opencv-devel clang-devel` on Fedora, `opencv clang` on Arch. The Nix flake (`nix build`, `nix develop`) wires all of that up automatically.
 
 ### Option A — `./install.sh` from a clone
 

@@ -1,4 +1,6 @@
-use crate::{abs_pointer, atspi_tree, diagnostics, gnome_extension, screenshot, server, windows};
+use crate::{
+    abs_pointer, atspi_tree, diagnostics, gnome_extension, screenshot, server, vision, windows,
+};
 use anyhow::{Context, Result};
 
 pub(crate) async fn run_from_env() -> Result<()> {
@@ -115,6 +117,70 @@ pub(crate) async fn run_from_env() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
+        Some("find-template") => {
+            let path = std::env::args()
+                .nth(2)
+                .context("usage: computer-use-linux find-template <TEMPLATE_IMAGE> [THRESHOLD]")?;
+            let threshold = match std::env::args().nth(3) {
+                Some(raw) => raw
+                    .parse::<f64>()
+                    .with_context(|| format!("invalid threshold {raw}"))?,
+                None => vision::DEFAULT_THRESHOLD,
+            };
+            let template = std::fs::read(&path)
+                .with_context(|| format!("failed to read template image {path}"))?;
+            let capture = screenshot::capture_screenshot_raw().await?;
+            let matches = vision::find_template(
+                &capture.bytes,
+                &template,
+                vision::TemplateMatchOptions {
+                    threshold,
+                    ..Default::default()
+                },
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "matches": matches,
+                    "screen_width": capture.width,
+                    "screen_height": capture.height,
+                    "source": capture.source,
+                }))
+                .context("failed to serialize find-template report")?
+            );
+            Ok(())
+        }
+        Some("find-text") => {
+            let text = std::env::args()
+                .nth(2)
+                .context("usage: computer-use-linux find-text <TEXT> [THRESHOLD]")?;
+            let threshold = match std::env::args().nth(3) {
+                Some(raw) => raw
+                    .parse::<f64>()
+                    .with_context(|| format!("invalid threshold {raw}"))?,
+                None => vision::DEFAULT_TEXT_THRESHOLD,
+            };
+            let capture = screenshot::capture_screenshot_raw().await?;
+            let matches = vision::find_text(
+                &capture.bytes,
+                &text,
+                vision::TemplateMatchOptions {
+                    threshold,
+                    ..Default::default()
+                },
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "matches": matches,
+                    "screen_width": capture.width,
+                    "screen_height": capture.height,
+                    "source": capture.source,
+                }))
+                .context("failed to serialize find-text report")?
+            );
+            Ok(())
+        }
         Some("setup-window-targeting") => {
             let report = gnome_extension::setup_window_targeting_report().await;
             println!(
@@ -130,7 +196,7 @@ pub(crate) async fn run_from_env() -> Result<()> {
         }
         Some(command) => {
             anyhow::bail!(
-                "unknown command '{command}'. Expected one of: mcp, doctor, setup, apps, state, screenshot, windows, setup-window-targeting"
+                "unknown command '{command}'. Expected one of: mcp, doctor, setup, apps, state, screenshot, windows, find-template, find-text, setup-window-targeting"
             );
         }
         None => {
@@ -142,6 +208,6 @@ pub(crate) async fn run_from_env() -> Result<()> {
 
 fn print_help() {
     println!(
-        "computer-use-linux\n\nUsage:\n  computer-use-linux mcp\n  computer-use-linux doctor\n  computer-use-linux setup\n  computer-use-linux setup-window-targeting\n  computer-use-linux apps\n  computer-use-linux state [APP_NAME]\n  computer-use-linux screenshot\n  computer-use-linux windows"
+        "computer-use-linux\n\nUsage:\n  computer-use-linux mcp\n  computer-use-linux doctor\n  computer-use-linux setup\n  computer-use-linux setup-window-targeting\n  computer-use-linux apps\n  computer-use-linux state [APP_NAME]\n  computer-use-linux screenshot\n  computer-use-linux windows\n  computer-use-linux find-template <TEMPLATE_IMAGE> [THRESHOLD]\n  computer-use-linux find-text <TEXT> [THRESHOLD]"
     );
 }

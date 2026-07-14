@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- OpenCV-backed `find_template` and `wait_for_template` MCP tools (and
+  `find-template` / `find-text` CLI commands): locate a reference image — or a
+  text string synthesized into Hershey-font templates at several scales and
+  polarities — on the raw full-resolution screen capture, returning match
+  centres in desktop coordinate pixels that `click`/`drag` accept directly.
+  Adds the `opencv` crate (imgproc + imgcodecs) as a dependency, which needs
+  system OpenCV, clang/libclang, and pkg-config at build time.
+- Nix flake (`flake.nix`) with a package and dev shell (rust-overlay toolchain,
+  OpenCV/clang wiring included).
 - Generic wlroots window backend via `zwlr_foreign_toplevel_manager_v1`,
   enabling window listing, focus reporting, and activation on Budgie's Wayland
   session (labwc), Sway, river, and other wlroots compositors without a

@@ -23,6 +23,9 @@ path = "src/bin/computer-use-linux-cosmic.rs"
 [dependencies]
 mimalloc = { version = "0.1", default-features = false }
 anyhow = "1.0.102"
+# OpenCV bindings for template matching (find_template / wait_for_template).
+# Only imgproc + imgcodecs are needed; core is always included.
+opencv = { version = "0.95", default-features = false, features = ["imgproc", "imgcodecs"] }
 # atspi without its "connection" feature: that feature pulls atspi-connection
 # with default features, which include "p2p" — and p2p peer enumeration during
 # connect() calls GetInterfaces on every a11y-bus peer, so a single
